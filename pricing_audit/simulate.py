@@ -60,8 +60,13 @@ def shelf_price(store, product, day, promo):
     return round(p, 2)
 
 
-def generate(n_shoppers=400, days=60, n_stores=12, loyalty_share=0.45, loyalty_effect=LOYALTY_EFFECT, seed=1):
-    """Return a list of records ready for etl.load_records, oldest first."""
+def generate(n_shoppers=400, days=60, n_stores=12, loyalty_share=0.45, loyalty_effect=LOYALTY_EFFECT, seed=1, loyalty_items=None):
+    """Return a list of records ready for etl.load_records, oldest first.
+
+    `loyalty_items`, a set of indexes into ITEMS, limits the loyalty price to those
+    items (a targeted discount); by default it applies to every item.
+    """
+    targeted = set(range(len(ITEMS))) if loyalty_items is None else set(loyalty_items)
     rng = np.random.default_rng(seed)
     stores, products = world(n_stores, seed)
     promo = {(s["store_id"], p["upc"], w): True for s in stores for p in products for w in range(days // 7 + 1)
@@ -85,6 +90,7 @@ def generate(n_shoppers=400, days=60, n_stores=12, loyalty_share=0.45, loyalty_e
             items = rng.choice(len(products), size=int(rng.integers(3, 9)), replace=False)
             for line, k in enumerate(items, start=1):
                 prod = products[int(k)]
+                loyal = sh["loyalty_flag"] and int(k) in targeted
                 price = shelf_price(store, prod, day, promo)
                 seen = start + dt.timedelta(seconds=int(rng.integers(0, 600)))
                 ocr = float(min(1.0, rng.beta(9, 1.2)))
@@ -97,7 +103,7 @@ def generate(n_shoppers=400, days=60, n_stores=12, loyalty_share=0.45, loyalty_e
                                "tag_conf": round(float(min(1.0, rng.beta(12, 1))), 3), "ocr_conf": round(ocr, 3),
                                "frame_uri": "s3://glasses-frames/%s/%s/%d.jpg" % (sh["shopper_id"], rid, line),
                                "capture_mode": "glasses"})
-                factor = math.exp((loyalty_effect if sh["loyalty_flag"] else 0) + (EVENING_EFFECT if hour >= 18 else 0)
+                factor = math.exp((loyalty_effect if loyal else 0) + (EVENING_EFFECT if hour >= 18 else 0)
                                   + store["register_bias"])
                 paid = round(price * factor, 2)
                 if rng.random() < OVERCHARGE_RATE:
@@ -108,11 +114,11 @@ def generate(n_shoppers=400, days=60, n_stores=12, loyalty_share=0.45, loyalty_e
     for day in range(0, days, 7):   # weekly app price pulls for both contexts
         ts = (START + dt.timedelta(days=day, hours=6)).isoformat()
         for s in stores:
-            for p in products:
+            for n, p in enumerate(products):
                 price = shelf_price(by_store[s["store_id"]], p, day, promo)
                 events.append({"type": "app", "ts": ts, "store_id": s["store_id"], "upc": p["upc"], "price": price, "user_context": "guest"})
                 events.append({"type": "app", "ts": ts, "store_id": s["store_id"], "upc": p["upc"],
-                               "price": round(price * math.exp(loyalty_effect), 2), "user_context": "loyalty"})
+                               "price": round(price * math.exp(loyalty_effect if n in targeted else 0), 2), "user_context": "loyalty"})
     events.sort(key=lambda e: e["ts"])
     return recs + events
 

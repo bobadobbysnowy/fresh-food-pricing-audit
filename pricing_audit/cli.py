@@ -1,10 +1,11 @@
-"""Command line: pricing-audit init | simulate | load | analyze | power."""
+"""Command line: pricing-audit init | simulate | load | analyze | power, plus the database-free
+extension commands demand | markdown | did | did-power | fdr."""
 
 import argparse
 import json
 import sys
 
-from . import analysis, db, etl, simulate
+from . import analysis, causal, db, demand, etl, markdown, multiple, simulate
 
 
 def main(argv=None):
@@ -23,7 +24,22 @@ def main(argv=None):
     pw.add_argument("--effect", type=float, default=-0.01)
     pw.add_argument("--shoppers", type=int, nargs="+", default=[25, 50, 100, 200])
     pw.add_argument("--runs", type=int, default=40)
+    dm = sub.add_parser("demand", help="estimate price elasticities on a synthetic sales panel")
+    dm.add_argument("--seed", type=int, default=3)
+    sub.add_parser("markdown", help="compare markdown policies for items near their sell-by date")
+    dd = sub.add_parser("did", help="difference-in-differences and event study on a synthetic price panel")
+    dd.add_argument("--seed", type=int, default=5)
+    dp = sub.add_parser("did-power", help="power of the randomization test by number of stores")
+    dp.add_argument("--effect", type=float, default=0.01)
+    dp.add_argument("--stores", type=int, nargs="+", default=[8, 12, 20, 30])
+    dp.add_argument("--runs", type=int, default=500)
+    fd = sub.add_parser("fdr", help="per-item loyalty tests with Benjamini-Hochberg control")
+    fd.add_argument("--runs", type=int, default=50)
     a = p.parse_args(argv)
+
+    if a.cmd in EXTENSION:
+        EXTENSION[a.cmd](a)
+        return 0
 
     if a.cmd == "simulate":
         recs = simulate.generate(n_shoppers=a.shoppers, seed=a.seed)
@@ -58,6 +74,41 @@ def main(argv=None):
     finally:
         conn.close()
     return 0
+
+
+def _demand(a):
+    print(demand.estimate_elasticities(demand.demand_panel(seed=a.seed)).round(3).to_string())
+
+
+def _markdown(a):
+    for item in markdown.ITEMS:
+        print("\n%s: %d units, %d days" % (item.name, item.stock, item.days))
+        rows = markdown.compare(item)
+        for r in rows:
+            print("  %-38s revenue %8.2f  waste %5.1f%%  net %8.2f  (%.3f of optimal)" % (
+                r["policy"], r["revenue"], 100 * r["waste_share"], r["net"], r["share_of_optimal"]))
+
+
+def _did(a):
+    panel = causal.price_panel(seed=a.seed)
+    d = causal.did(panel)
+    print("effect %+.2f%% (95%% CI %+.2f%% to %+.2f%%), randomization p = %.4f over %d assignments" % (
+        100 * d["estimate"], 100 * d["ci_low"], 100 * d["ci_high"], d["p_randomization"], d["ri_assignments"]))
+    table, pre = causal.event_study(panel)
+    print(table.round(4).to_string(index=False))
+    print("pre-event coefficients jointly zero: p = %.3f" % pre["p"])
+
+
+def _did_power(a):
+    for n in a.stores:
+        print("%3d stores: power %.3f" % (n, causal.did_power(n, a.effect, runs=a.runs)))
+
+
+def _fdr(a):
+    print(multiple.fdr_experiment(runs=a.runs).round(3).to_string())
+
+
+EXTENSION = {"demand": _demand, "markdown": _markdown, "did": _did, "did-power": _did_power, "fdr": _fdr}
 
 
 if __name__ == "__main__":
