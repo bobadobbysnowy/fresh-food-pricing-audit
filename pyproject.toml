@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pricing-audit"
+version = "1.0.0"
+description = "Audit of shelf, app and receipt prices for fresh food: PostgreSQL schema, idempotent ETL, mixed-effects and change-point tests"
+readme = "README.md"
+license = {text = "MIT"}
+authors = [{name = "Boba Dobby Snowy"}]
+requires-python = ">=3.10"
+dependencies = ["psycopg2-binary>=2.9", "pandas>=2.0", "numpy>=1.24", "statsmodels>=0.14", "ruptures>=1.1.8"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+pricing-audit = "pricing_audit.cli:main"
+
+[tool.setuptools]
+packages = ["pricing_audit"]
